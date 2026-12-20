@@ -42,6 +42,9 @@ export interface SlotFrame {
 	readonly opacity: number;
 }
 
+/** A SlotFrame the engine and host overwrite every frame instead of allocating. */
+export type MutableSlotFrame = { -readonly [K in keyof SlotFrame]: SlotFrame[K] };
+
 /** Pieces spawned by one call; settles its promise when all are gone. */
 export interface Batch {
 	total: number;
@@ -71,7 +74,7 @@ interface CollectSlot extends BaseSlot {
 	readonly piece: CollectPiece;
 	readonly startedAtMs: number;
 	readonly trackTarget?: () => ConfettiOrigin | null;
-	frame: SlotFrame;
+	readonly frame: MutableSlotFrame;
 }
 
 export type Slot = BurstSlot | CollectSlot;
@@ -103,22 +106,51 @@ export class ParticleEngine {
 	private attached = false;
 	private pending: Request[] = [];
 	private onChange: (() => void) | null = null;
+	/** The host that currently draws; a second host must not steal or clear it. */
+	private owner: object | null = null;
 
-	/** Called by the host on mount. Flushes calls made before it existed. */
-	public attach(bounds: HostBounds, onChange: () => void): void {
+	/**
+	 * Called by the host on mount. Flushes calls made before it existed.
+	 * Only one `ParticleHost` may draw at a time: a second one is ignored
+	 * (with a dev warning) until the first unmounts.
+	 * Returns false when another host already owns the engine.
+	 */
+	public attach(bounds: HostBounds, onChange: () => void, owner: object = {}): boolean {
+		if (this.owner !== null && this.owner !== owner) {
+			warnSecondHost();
+			return false;
+		}
+		this.owner = owner;
 		this.attached = true;
 		this.setBounds(bounds);
 		this.onChange = onChange;
 		const queued = this.pending;
 		this.pending = [];
 		for (const request of queued) request();
+		return true;
 	}
 
-	/** Called by the host on unmount. Clears everything on screen. */
-	public detach(): void {
+	/** Called by the owning host on unmount. Clears everything on screen. */
+	public detach(owner?: object): void {
+		if (owner !== undefined && owner !== this.owner) return;
 		this.reset();
 		this.attached = false;
 		this.onChange = null;
+		this.owner = null;
+	}
+
+	/** Stops one burst or flight (its handle's `reset`), leaving others running. */
+	public resetBatch(batch: Batch): void {
+		let changed = false;
+		for (const slot of this.slots) {
+			if (slot.alive && slot.batch === batch) {
+				slot.alive = false;
+				changed = true;
+			}
+		}
+		batch.remaining = 0;
+		batch.resolve();
+		if (changed) this.notify();
 	}
 
 	/** Host rectangle in window coordinates. */
@@ -149,6 +181,7 @@ export class ParticleEngine {
 	/** Queues or spawns a physics burst. */
 	public burst(options: ConfettiOptions | undefined, batch: Batch): void {
 		this.run(() => {
+			if (batch.remaining === 0) return; // reset before the host mounted
 			const resolved = parseConfettiOptions(options, this.center);
 			if (this.skipForMotion(resolved)) return this.settle(batch, 0);
 			const particles = spawnParticles(resolved).slice(0, this.capacity(resolved.appearance));
@@ -176,6 +209,7 @@ export class ParticleEngine {
 	public collect(options: CollectOptions, batch: Batch): void {
 		parseCollectOptions(options, this.center);
 		this.run(() => {
+			if (batch.remaining === 0) return; // reset before the host mounted
 			const resolved = parseCollectOptions(options, this.center);
 			if (this.skipForMotion(resolved)) return this.settle(batch, 0);
 			const pieces = spawnCollectPieces(resolved).slice(0, this.capacity(resolved.appearance));
@@ -192,7 +226,7 @@ export class ParticleEngine {
 					index,
 					startedAtMs: this.clockMs,
 					...(options.trackTarget ? { trackTarget: options.trackTarget } : {}),
-					frame: HIDDEN_FRAME,
+					frame: { ...HIDDEN_FRAME },
 					look: lookOf(resolved, piece.color, piece.shape, piece.size, piece.size),
 				});
 			});
@@ -217,15 +251,12 @@ export class ParticleEngine {
 					retargetCollectPiece(slot.piece, nextTarget);
 				}
 				const sample = sampleCollectPiece(slot.piece, this.clockMs - slot.startedAtMs);
-				slot.frame = {
-					x: sample.x,
-					y: sample.y,
-					rotation: 0,
-					scale: sample.scale,
-					scaleX: sample.scaleX,
-					skewX: 0,
-					opacity: sample.opacity,
-				};
+				const frame = slot.frame;
+				frame.x = sample.x;
+				frame.y = sample.y;
+				frame.scale = sample.scale;
+				frame.scaleX = sample.scaleX;
+				frame.opacity = sample.opacity;
 				if (sample.done) {
 					slot.batch.onArrive?.(slot.index, slot.batch.total);
 					this.kill(slot);
@@ -315,19 +346,35 @@ function lookOf(
 
 /** Transform to draw a slot this frame. Dead slots are hidden. */
 export function frameOf(slot: Slot): SlotFrame {
+	return frameInto(slot, { ...HIDDEN_FRAME });
+}
+
+/**
+ * Same as {@link frameOf}, written into `out` (no allocation). The host
+ * reuses one scratch frame for every piece, every frame.
+ */
+export function frameInto(slot: Slot, out: MutableSlotFrame): SlotFrame {
 	if (!slot.alive) return HIDDEN_FRAME;
 	if (slot.kind === "collect") return slot.frame;
 	const { particle, physics } = slot;
 	const isCoin = slot.look.appearance === "coin";
-	return {
-		x: particle.x,
-		y: particle.y,
-		rotation: particle.rotation,
-		scale: 1,
-		scaleX: computeWobbleScale(particle.wobblePhase, physics.minFlatness),
-		skewX: isCoin ? 0 : computeSkewX(particle.wobblePhase, physics.skewFactor),
-		opacity: particle.opacity,
-	};
+	out.x = particle.x;
+	out.y = particle.y;
+	out.rotation = particle.rotation;
+	out.scale = 1;
+	out.scaleX = computeWobbleScale(particle.wobblePhase, physics.minFlatness);
+	out.skewX = isCoin ? 0 : computeSkewX(particle.wobblePhase, physics.skewFactor);
+	out.opacity = particle.opacity;
+	return out;
+}
+
+let warnedSecondHost = false;
+function warnSecondHost(): void {
+	if (warnedSecondHost) return;
+	warnedSecondHost = true;
+	console.warn(
+		"[micro-canvas-confetti-native] More than one <ParticleHost> is mounted. Only the first one draws; mount a single host at the app root.",
+	);
 }
 
 /** Creates a batch with its promise. */

@@ -6,10 +6,11 @@ import {
 	CULL_MARGIN,
 	SETTLE_VELOCITY_THRESHOLD,
 	SETTLE_Y_OFFSET,
+	TICKS_PER_SIMULATION_SECOND,
 } from "../constants";
 import type { Particle, PhysicsConfig, ResolvedConfettiOptions, Viewport } from "../types";
 import { degreesToRadians, pickRandom, randomInRange } from "../utils/math";
-import { applyDrag2D } from "./drag";
+import { dragFactor } from "./drag";
 
 /** Builds one piece with randomized size, color, and initial velocity. */
 function createBaseParticle(
@@ -97,9 +98,9 @@ export function spawnParticles(options: ResolvedConfettiOptions): Particle[] {
 export function integrateParticle(particle: Particle, dt: number, config: PhysicsConfig): void {
 	particle.vy += config.gravity * dt;
 
-	const dragged = applyDrag2D(particle.vx, particle.vy, config.drag, dt);
-	particle.vx = dragged.vx;
-	particle.vy = dragged.vy;
+	const drag = dragFactor(config.drag, dt);
+	particle.vx *= drag;
+	particle.vy *= drag;
 
 	particle.x += particle.vx * dt;
 	particle.y += particle.vy * dt;
@@ -117,7 +118,8 @@ export function integrateParticle(particle: Particle, dt: number, config: Physic
 		particle.opacity = Math.max(0, particle.opacity - config.decay * dt * 60);
 	}
 
-	particle.ticks -= 1;
+	// Time-based, not per-frame: same lifetime on 60, 90 and 120 Hz screens.
+	particle.ticks -= dt * TICKS_PER_SIMULATION_SECOND;
 }
 
 /** Returns true when a piece should be removed from the simulation. */

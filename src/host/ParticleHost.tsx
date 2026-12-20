@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Dimensions, Image, type LayoutChangeEvent, Platform, StyleSheet, View } from "react-native";
 
 import { engine } from "../api";
 import { COIN_IMAGES } from "../coins";
-import { frameOf, type Slot, type SlotFrame, type SlotLook } from "../engine";
+import { frameInto, frameOf, type MutableSlotFrame, type Slot, type SlotFrame, type SlotLook } from "../engine";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 import { computeDeltaSeconds } from "../utils/math";
 
@@ -48,9 +48,14 @@ function applyFrame(node: PieceNode, frame: SlotFrame, look: SlotLook): void {
 	}
 }
 
-function Piece({ slot, onRef }: { slot: Slot; onRef: (id: number, node: PieceNode | null) => void }) {
+/**
+ * One mounted piece. Memoized: the host re-renders only when pieces are added
+ * or cleared, and existing pieces keep their element (motion is written
+ * directly to the native view every frame, not through React).
+ */
+const Piece = memo(function Piece({ slot, onRef }: { slot: Slot; onRef: (id: number, node: PieceNode | null) => void }) {
 	const { look } = slot;
-	const ref = (node: PieceNode | null) => onRef(slot.id, node);
+	const ref = useCallback((node: PieceNode | null) => onRef(slot.id, node), [onRef, slot.id]);
 	const box = { width: look.width, height: look.height };
 	const motion = nativeStyle(frameOf(slot), look);
 	const customCoin = useMemo(
@@ -84,7 +89,7 @@ function Piece({ slot, onRef }: { slot: Slot; onRef: (id: number, node: PieceNod
 			style={[styles.piece, box, { backgroundColor: look.color, borderRadius: radius }, motion]}
 		/>
 	);
-}
+});
 
 /**
  * Full-screen, touch-through overlay that draws every `confetti()` burst and
@@ -95,6 +100,12 @@ export function ParticleHost({ zIndex = DEFAULT_Z_INDEX }: ParticleHostProps) {
 	const [offset, setOffset] = useState({ x: 0, y: 0 });
 	const rootRef = useRef<View>(null);
 	const nodes = useRef(new Map<number, PieceNode>());
+	/** Slots already hidden after they died: written once, not every frame. */
+	const hidden = useRef(new Set<number>());
+	const scratchFrame = useRef<MutableSlotFrame>({ x: 0, y: 0, rotation: 0, scale: 1, scaleX: 1, skewX: 0, opacity: 0 });
+	/** Identity of this host; the engine accepts one drawing host at a time. */
+	const owner = useRef({});
+	const [isOwner, setIsOwner] = useState(true);
 	const frameHandle = useRef(0);
 	const lastTimestamp = useRef(0);
 	const reducedMotion = useReducedMotion();
@@ -109,8 +120,12 @@ export function ParticleHost({ zIndex = DEFAULT_Z_INDEX }: ParticleHostProps) {
 		const anyAlive = engine.step(dt);
 
 		for (const slot of engine.getSlots()) {
+			if (!slot.alive) {
+				if (hidden.current.has(slot.id)) continue;
+				hidden.current.add(slot.id);
+			}
 			const node = nodes.current.get(slot.id);
-			if (node) applyFrame(node, frameOf(slot), slot.look);
+			if (node) applyFrame(node, frameInto(slot, scratchFrame.current), slot.look);
 		}
 
 		if (anyAlive) {
@@ -118,22 +133,29 @@ export function ParticleHost({ zIndex = DEFAULT_Z_INDEX }: ParticleHostProps) {
 		} else {
 			frameHandle.current = 0;
 			lastTimestamp.current = 0;
-			engine.clearIfIdle();
+			if (engine.clearIfIdle()) hidden.current.clear();
 		}
 	}, []);
 
 	useEffect(() => {
 		const { width, height } = Dimensions.get("window");
-		engine.attach({ x: 0, y: 0, width, height }, () => {
-			rerender();
-			if (frameHandle.current === 0 && engine.activeCount > 0) {
-				frameHandle.current = requestAnimationFrame(tick);
-			}
-		});
+		const ownerToken = owner.current;
+		const attached = engine.attach(
+			{ x: 0, y: 0, width, height },
+			() => {
+				rerender();
+				if (frameHandle.current === 0 && engine.activeCount > 0) {
+					frameHandle.current = requestAnimationFrame(tick);
+				}
+			},
+			ownerToken,
+		);
+		setIsOwner(attached);
 		return () => {
 			if (frameHandle.current !== 0) cancelAnimationFrame(frameHandle.current);
 			frameHandle.current = 0;
-			engine.detach();
+			// A second host that never owned the engine must not clear the first one's pieces.
+			engine.detach(ownerToken);
 		};
 	}, [tick]);
 
@@ -163,9 +185,8 @@ export function ParticleHost({ zIndex = DEFAULT_Z_INDEX }: ParticleHostProps) {
 			style={[StyleSheet.absoluteFill, webFixed, { zIndex, elevation: zIndex }]}
 		>
 			<View style={[styles.canvas, { left: -offset.x, top: -offset.y }]}>
-				{engine.getSlots().map((slot) => (
-					<Piece key={slot.id} slot={slot} onRef={onRef} />
-				))}
+				{isOwner &&
+					engine.getSlots().map((slot) => <Piece key={slot.id} slot={slot} onRef={onRef} />)}
 			</View>
 		</View>
 	);

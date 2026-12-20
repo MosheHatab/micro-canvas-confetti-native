@@ -214,7 +214,9 @@ export interface CollectFrame {
 
 /** Handle returned from a burst, with reset and status helpers. */
 export interface ConfettiHandle {
+	/** Stops this burst only. Use the exported `reset()` to clear everything. */
 	readonly reset: () => void;
+	/** True while this burst still has pieces on screen. */
 	readonly isActive: () => boolean;
 }
 

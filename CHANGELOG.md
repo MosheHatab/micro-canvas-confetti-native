@@ -4,4 +4,4 @@
 
 ### Major Changes
 
-- 7b4b266: Publish Majore release of the micro-canvas-confetti-native module, with improved rendering and performance
+- 7b4b266: Publish the major release of the micro-canvas-confetti-native module, with improved rendering and performance

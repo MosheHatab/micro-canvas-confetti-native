@@ -21,7 +21,8 @@ function launchBurst(options?: ConfettiOptions): { handle: ConfettiHandle; promi
 	const { batch, promise } = createBatch();
 	engine.burst(options, batch);
 	return {
-		handle: { reset, isActive: () => batch.remaining !== 0 },
+		// The handle controls only its own burst; the exported reset() clears everything.
+		handle: { reset: () => engine.resetBatch(batch), isActive: () => batch.remaining !== 0 },
 		promise,
 	};
 }

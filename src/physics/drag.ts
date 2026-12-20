@@ -13,3 +13,8 @@ export function applyDrag2D(
 	const dragDecay = Math.exp(-drag * dt);
 	return { vx: vx * dragDecay, vy: vy * dragDecay };
 }
+
+/** Drag multiplier for one step; apply it to vx and vy in place (no allocation). */
+export function dragFactor(drag: number, dt: number): number {
+	return Math.exp(-drag * dt);
+}

@@ -41,6 +41,14 @@ export const SETTLE_Y_OFFSET = 50;
  * the simulation this many seconds per real second so bursts read at phone scale.
  */
 export const SIMULATION_TIME_SCALE = 12;
+
+/** `ticks` count frames of a 60 Hz display. */
+export const TICKS_PER_SECOND = 60;
+/**
+ * Ticks per second of simulation time. Lifetimes advance by elapsed time,
+ * not by frame count, so a burst lasts as long at 120 Hz as at 60 Hz.
+ */
+export const TICKS_PER_SIMULATION_SECOND = TICKS_PER_SECOND / SIMULATION_TIME_SCALE;
 /** Longest frame step in seconds, so a dropped frame does not teleport pieces. */
 export const MAX_FRAME_SECONDS = 0.05;
 export const DEFAULT_FRAME_SECONDS = 1 / 60;
