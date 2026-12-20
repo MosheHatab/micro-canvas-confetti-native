@@ -8,7 +8,28 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Major upgrades change APIs: do them on purpose, not from a bot PR.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      # react, react-native and their types must move together (react-native
+      # 0.x "minor" releases require a new React major). They are dev-only here
+      # (consumers bring their own via peerDependencies), so upgrade them by hand.
+      - dependency-name: 'react'
+      - dependency-name: 'react-dom'
+      - dependency-name: 'react-native'
+      - dependency-name: '@types/react'
+      - dependency-name: 'react-test-renderer'
+      # 0.x build tool: a "minor" bump can change the build output.
+      - dependency-name: 'react-native-builder-bob'
+        update-types: ['version-update:semver-minor']
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
