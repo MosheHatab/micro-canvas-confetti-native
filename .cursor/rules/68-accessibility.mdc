@@ -1,0 +1,15 @@
+---
+description: Accessibility for the React Native library's rendered output.
+globs: ["src/**/*", "example/**/*"]
+alwaysApply: false
+---
+# Accessibility (library)
+
+_Adapted from the lobby-admin-portal / lobby-app rule set (2026-12-21)._
+
+- The effect is decorative: the overlay is hidden from screen readers (`accessible={false}`,
+  `importantForAccessibility="no-hide-descendants"`) and never takes touches meant for the app below.
+- Honour reduce motion (`AccessibilityInfo.isReduceMotionEnabled`, see `useReducedMotion`): skip or shorten
+  the effect, and let callers override it.
+- When the effect conveys meaning (for example a win), callers need a way to announce it
+  (`AccessibilityInfo.announceForAccessibility` or a label prop); don't rely on the visual alone.

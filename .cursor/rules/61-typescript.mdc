@@ -1,0 +1,17 @@
+---
+description: TypeScript discipline: strict, no silent any, typed boundaries.
+globs: ["src/**/*.ts", "src/**/*.tsx"]
+alwaysApply: false
+---
+# TypeScript
+
+_Adapted from the lobby-admin-portal / lobby-app rule set (2026-12-21)._
+
+- Strict mode stays on. Never loosen `tsconfig` or add `// @ts-ignore` / `as any` to get past an error.
+  If a suppression is truly needed, use `@ts-expect-error` with a one-line reason.
+- Unknown data is `unknown` until narrowed: props from callers are validated or clamped at the public API before they reach the engine.
+- Exported functions, hooks and services have explicit return types.
+- Coalesce optionals before use; a non-null `!` needs the invariant proven right above it.
+- No floating promises: `await`, `void`, or `.catch()` every promise in statement position.
+- Shared types live in `src/types.ts` (public API, documented with JSDoc). Reuse an existing type before declaring a new one.
+- Finish with `npm run typecheck` passing.
